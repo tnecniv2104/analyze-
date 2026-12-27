@@ -7,7 +7,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 # ==========================================
-# EYESCANDY ANALYZER
+# EYESCANDY MEDIA ANALYZER
 # ==========================================
 
 HANDLE = "eyescandy.bsky.social"
@@ -77,14 +77,33 @@ def resolve_account():
 
 
 # ==========================================
-# POST FILTER
+# MEDIA TYPE
 # ==========================================
 
-def is_original_post(item, did):
+def get_media_type(record):
+
+    embed = record.get("embed", {})
+    embed_type = embed.get("$type", "")
+
+    if embed_type == "app.bsky.embed.images":
+        return "Photo"
+
+    if embed_type == "app.bsky.embed.video":
+        return "Video"
+
+    return None
+
+
+# ==========================================
+# ORIGINAL MEDIA FILTER
+# ==========================================
+
+def is_original_media_post(item, did):
 
     post = item.get("post", {})
     record = post.get("record", {})
 
+    # Only posts authored by EyesCandy
     if post.get("author", {}).get("did") != did:
         return False
 
@@ -97,8 +116,9 @@ def is_original_post(item, did):
         return False
 
     # Skip quote posts
-    embed = record.get("embed", {})
-    embed_type = embed.get("$type", "")
+    embed_type = record.get(
+        "embed", {}
+    ).get("$type", "")
 
     if embed_type in (
         "app.bsky.embed.record",
@@ -106,11 +126,17 @@ def is_original_post(item, did):
     ):
         return False
 
+    # Only actual image and video posts
+    media_type = get_media_type(record)
+
+    if not media_type:
+        return False
+
     return True
 
 
 # ==========================================
-# SCAN COMPLETE HISTORY
+# SCAN OWN MEDIA ONLY
 # ==========================================
 
 def scan_posts(did):
@@ -123,13 +149,15 @@ def scan_posts(did):
     pages = 0
     scanned = 0
 
-    print("\nStarting complete post scan...\n")
+    print("\nStarting EyesCandy media scan...\n")
+    print("Filter: posts_with_media")
+    print("Only original photos and videos\n")
 
     while True:
 
         params = {
             "actor": did,
-            "filter": "posts_no_replies",
+            "filter": "posts_with_media",
             "limit": PAGE_SIZE
         }
 
@@ -148,7 +176,7 @@ def scan_posts(did):
 
         for item in feed:
 
-            if not is_original_post(item, did):
+            if not is_original_media_post(item, did):
                 continue
 
             post = item["post"]
@@ -175,7 +203,6 @@ def scan_posts(did):
 
             likes = int(post.get("likeCount", 0) or 0)
             reposts = int(post.get("repostCount", 0) or 0)
-
             replies = int(post.get("replyCount", 0) or 0)
             quotes = int(post.get("quoteCount", 0) or 0)
 
@@ -186,12 +213,15 @@ def scan_posts(did):
                 "date_local": date.astimezone(
                     TIMEZONE
                 ).strftime("%d-%m-%Y %H:%M:%S"),
+                "media_type": get_media_type(record),
                 "likes": likes,
                 "reposts": reposts,
                 "replies": replies,
                 "quotes": quotes,
                 "combined_score": likes + reposts,
-                "text": record.get("text", "").replace("\n", " "),
+                "text": record.get(
+                    "text", ""
+                ).replace("\n", " "),
                 "uri": uri,
                 "cid": post.get("cid", ""),
                 "url": (
@@ -202,8 +232,8 @@ def scan_posts(did):
 
         print(
             f"Page {pages} | "
-            f"Scanned: {scanned} | "
-            f"Original posts: {len(posts)}"
+            f"Media entries: {scanned} | "
+            f"Own media posts: {len(posts)}"
         )
 
         next_cursor = data.get("cursor")
@@ -231,7 +261,9 @@ def export_csv(filename, posts):
 
     fields = [
         "rank",
+        "date",
         "date_local",
+        "media_type",
         "likes",
         "reposts",
         "combined_score",
@@ -273,11 +305,12 @@ def export_json(filename, posts):
 
     output = {
         "account": HANDLE,
+        "analysis": "Original photos and videos only",
         "ranking": "likes + reposts",
         "generated_at": datetime.now(
             TIMEZONE
         ).isoformat(),
-        "total_posts": len(posts),
+        "total_media_posts": len(posts),
         "posts": [
             {
                 "rank": rank,
@@ -311,6 +344,7 @@ def export_report(
     best_likes,
     best_reposts,
     top25,
+    total_posts,
     scanned,
     pages
 ):
@@ -327,6 +361,9 @@ def export_report(
             file.write("-" * 50 + "\n")
             file.write(
                 f"Date: {post['date_local']}\n"
+            )
+            file.write(
+                f"Media: {post['media_type']}\n"
             )
             file.write(
                 f"Likes: {post['likes']}\n"
@@ -348,17 +385,18 @@ def export_report(
             )
 
         file.write("=" * 60 + "\n")
-        file.write("EYESCANDY ANALYSIS REPORT\n")
+        file.write("EYESCANDY MEDIA ANALYSIS REPORT\n")
         file.write("=" * 60 + "\n")
 
         file.write(f"Account: {HANDLE}\n")
-        file.write(f"Total scanned: {scanned}\n")
+        file.write("Filter: Original photos and videos\n")
+        file.write(f"Total media entries: {scanned}\n")
         file.write(f"Pages scanned: {pages}\n")
-        file.write(f"Original posts: {len(top25) if False else 'See Top 25 JSON'}\n")
+        file.write(f"Original media posts: {total_posts}\n")
 
-        write_post("FIRST ORIGINAL POST", first_post)
-        write_post("MOST LIKED POST", best_likes)
-        write_post("MOST REPOSTED POST", best_reposts)
+        write_post("FIRST ORIGINAL MEDIA POST", first_post)
+        write_post("MOST LIKED MEDIA POST", best_likes)
+        write_post("MOST REPOSTED MEDIA POST", best_reposts)
 
         file.write("\n\nTOP 25 - COMBINED PERFORMANCE\n")
         file.write("=" * 60 + "\n")
@@ -373,6 +411,7 @@ def export_report(
             )
 
             file.write(f"Date: {post['date_local']}\n")
+            file.write(f"Media: {post['media_type']}\n")
             file.write(f"Text: {post['text'][:250]}\n")
             file.write(f"URL: {post['url']}\n")
             file.write(f"URI: {post['uri']}\n")
@@ -385,7 +424,7 @@ def export_report(
 def main():
 
     print("=" * 60)
-    print("EYESCANDY ANALYZER")
+    print("EYESCANDY MEDIA ANALYZER")
     print("=" * 60)
 
     print(f"\nAccount: {HANDLE}")
@@ -397,10 +436,10 @@ def main():
     posts, scanned, pages = scan_posts(did)
 
     if not posts:
-        print("\nNo original posts found.")
+        print("\nNo original media posts found.")
         return
 
-    # Oldest original post
+    # Oldest original media post
     first_post = min(
         posts,
         key=lambda p: p["date"]
@@ -445,20 +484,21 @@ def main():
         best_likes,
         best_reposts,
         top25,
+        len(posts),
         scanned,
         pages
     )
 
     # Console output
     print("\n" + "=" * 60)
-    print("FIRST ORIGINAL POST")
+    print("FIRST ORIGINAL MEDIA POST")
     print("=" * 60)
 
     print(first_post["date_local"])
     print(first_post["url"])
 
     print("\n" + "=" * 60)
-    print("MOST LIKED POST")
+    print("MOST LIKED MEDIA POST")
     print("=" * 60)
 
     print(f"Likes: {best_likes['likes']}")
@@ -466,7 +506,7 @@ def main():
     print(best_likes["url"])
 
     print("\n" + "=" * 60)
-    print("MOST REPOSTED POST")
+    print("MOST REPOSTED MEDIA POST")
     print("=" * 60)
 
     print(f"Reposts: {best_reposts['reposts']}")
@@ -486,14 +526,15 @@ def main():
             f"Reposts: {post['reposts']}"
         )
 
+        print(f"Media: {post['media_type']}")
         print(post["url"])
 
     print("\n" + "=" * 60)
     print("ANALYSIS COMPLETED")
     print("=" * 60)
 
-    print(f"Original posts: {len(posts)}")
-    print(f"Scanned entries: {scanned}")
+    print(f"Original media posts: {len(posts)}")
+    print(f"Media entries received: {scanned}")
     print(f"Pages: {pages}")
 
     print("\nFiles created:")
