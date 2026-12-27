@@ -1,0 +1,43 @@
+
+name: EyesCandy Analyzer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze EyesCandy Posts
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests
+
+      - name: Run EyesCandy Analyzer
+        run: |
+          python eyescandy_analyzer.py
+
+      - name: Upload Analysis Results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EyesCandy-Analysis-${{ github.run_number }}
+          path: |
+            eyescandy_analysis.txt
+            eyescandy_top25.csv
+            eyescandy_top25.json
+          if-no-files-found: warn
+          retention-days: 90
